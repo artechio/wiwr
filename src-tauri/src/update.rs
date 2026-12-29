@@ -151,7 +151,8 @@ pub fn install_to(target: &Path, bin: &[u8]) -> Result<(), String> {
 }
 
 /// Sign-in path: at most once a day, quietly update the LocalAppData copy.
-/// Runs after the watermark work is done, so it never delays sign-in.
+/// Runs on its own thread well after sign-in, so it never delays the fix.
+/// The new version takes over at the next sign-in.
 pub fn background_update_installed_copy() {
     let stamp = app_home().join("last-update-check");
     let fresh = fs::metadata(&stamp)

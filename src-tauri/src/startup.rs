@@ -18,8 +18,12 @@ use crate::constants::{
     app_home, data_dir, installed_exe_path, legacy_app_home, LEGACY_NAME, RUN_VALUE_NAME,
 };
 use crate::update::current_version;
+use crate::watch;
 
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// Start a new log file past this size, keeping the previous one.
+const MAX_LOG_BYTES: u64 = 512 * 1024;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -29,8 +33,16 @@ pub fn append_startup_log(line: &str) {
     let dir = data_dir();
     let _ = fs::create_dir_all(&dir);
     let path = dir.join("startup.log");
+    if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+        let _ = fs::rename(&path, dir.join("startup.old.log"));
+    }
     if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(file, "{}", line);
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let _ = writeln!(
+            file,
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}  {line}",
+            t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+        );
     }
 }
 
@@ -266,7 +278,10 @@ fn read_run_value_named(value_name: &str) -> Option<String> {
 
 pub fn set_logon_run(enabled: bool) -> Result<(), String> {
     if enabled {
-        enable_logon_run()
+        enable_logon_run()?;
+        // Start now, so an Explorer restart is covered before the next sign-in.
+        watch::restart(&installed_exe_path());
+        Ok(())
     } else {
         disable_logon_run()
     }
@@ -357,10 +372,20 @@ fn enable_logon_run() -> Result<(), String> {
 fn disable_logon_run() -> Result<(), String> {
     append_startup_log("Disabling startup entry.");
     clear_run_value()?;
+    watch::stop_running();
 
     let dest = installed_exe_path();
     if dest.exists() {
-        match fs::remove_file(&dest) {
+        // The file stays locked for a moment while the watcher shuts down.
+        let mut removed = fs::remove_file(&dest);
+        for _ in 0..20 {
+            if removed.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            removed = fs::remove_file(&dest);
+        }
+        match removed {
             Ok(()) => append_startup_log(&format!("Removed installed copy {}", dest.display())),
             Err(err) => append_startup_log(&format!(
                 "Could not remove installed copy {}: {err}",
@@ -382,6 +407,7 @@ pub fn refresh_startup_install_if_enabled() -> Result<(), String> {
     let command = run_command_for_path(&dest);
     write_run_value(&command)?;
     append_startup_log(&format!("Refreshed startup entry: {command}"));
+    watch::restart(&dest);
     Ok(())
 }
 

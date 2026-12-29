@@ -20,13 +20,13 @@ Get the latest build from [Releases](https://github.com/artechio/wiwr/releases/l
 
 When that option is on, the app keeps a silent copy as **Windows Insider Watermark Remover.exe** under your Local AppData folder and registers that fixed path for sign-in — so deleting the download on your Desktop does not break it.
 
-After a reboot, keep that option on and use the latest release — the silent copy re-applies quietly at sign-in for a couple of minutes so the watermark stays gone if Windows refreshes the desktop. It patches Explorer as soon as Explorer loads, usually before the desktop is drawn.
+The silent copy keeps running in the background while you are signed in, so the watermark is also removed again whenever Explorer crashes or restarts. Windows starts sign-in apps a little after the desktop appears, so the watermark can show briefly right after you sign in. If Explorer crashes twice right after the fix is applied, the silent copy stops instead of trying again. What it did, with times, is in `startup.log` under `%LOCALAPPDATA%\Windows Insider Watermark Remover`.
 
 Earlier versions were called **Windows Watermark Remover**. Opening 2.6.0 moves an existing install to the new name, keeps the sign-in option on, and removes the old startup entry.
 
 ### Updates
 
-The app checks for a new release when it opens and offers **Update and restart**. The sign-in copy also checks once a day, after it finishes its work, and updates itself quietly. Updates come over HTTPS from this repository's Releases and are checked against the SHA-256 checksum GitHub records for the file.
+The app checks for a new release when it opens and offers **Update and restart**. The sign-in copy also checks once a day and updates itself quietly; the new version takes over at the next sign-in. Updates come over HTTPS from this repository's Releases and are checked against the SHA-256 checksum GitHub records for the file.
 
 ### "Do you want to run this file?" at sign-in
 

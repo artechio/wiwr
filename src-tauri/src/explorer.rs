@@ -27,11 +27,18 @@ pub fn wait_for_explorer() {
     }
 }
 
-/// True once the Program Manager desktop window exists.
-pub fn desktop_ready() -> bool {
-    use windows::core::s;
-    use windows::Win32::UI::WindowsAndMessaging::FindWindowA;
-    unsafe { FindWindowA(s!("Progman"), s!("Program Manager")).0 != 0 }
+/// PID of the Explorer that owns the desktop, once its window exists.
+pub fn desktop_pid() -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+    let mut pid = 0u32;
+    unsafe {
+        let hwnd = GetShellWindow();
+        if hwnd.0 == 0 {
+            return None;
+        }
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    }
+    (pid != 0).then_some(pid)
 }
 
 /// PIDs of C:\Windows\explorer.exe processes for any user we can see.
