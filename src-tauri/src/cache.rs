@@ -127,6 +127,14 @@ fn save_rva_and_patterns(dir: &Path, guid: &str, rva: u32) -> Result<(), String>
     Ok(())
 }
 
+/// Drop everything that could lead back to a location that crashed Explorer.
+/// Afterwards only Microsoft symbols or a click in the app can restore it.
+pub fn forget_saved_fix() {
+    let dir = data_dir();
+    cleanup_old_rva_files(&dir);
+    let _ = fs::remove_file(dir.join("patterns.bin"));
+}
+
 fn cleanup_old_rva_files(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;

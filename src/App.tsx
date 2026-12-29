@@ -137,7 +137,7 @@ export function App() {
       setLogs((prev) => [
         ...prev,
         enabled
-          ? "Sign-in reapply on. A silent copy was saved under your user folder and will run after you sign in."
+          ? "Sign-in reapply on. A silent copy was saved under your user folder and keeps the watermark away at sign-in and when Explorer restarts."
           : "Sign-in reapply off. The silent copy and startup entry were removed.",
       ])
     } catch (err) {
@@ -267,7 +267,7 @@ export function App() {
               Remove after sign-in
             </p>
             <p className="text-xs opacity-80">
-              Runs a silent copy after you sign in. It updates itself.
+              A silent copy removes it at sign-in and whenever Explorer restarts.
             </p>
           </div>
           <Switch

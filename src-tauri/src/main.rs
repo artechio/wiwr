@@ -3,7 +3,8 @@
 
 fn main() {
     // Sign-in re-apply must not depend on WebView2 / the GUI window.
-    // At logon, Explorer often restarts; a headless watcher is more reliable.
+    // At logon, Explorer often restarts; a headless watcher is more reliable,
+    // and it stays running to cover later Explorer restarts.
     if let Some(code) = wwr_lib::try_run_startup_apply() {
         std::process::exit(code);
     }

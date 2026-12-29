@@ -24,6 +24,8 @@ mod startup;
 mod structural_scan;
 #[cfg(windows)]
 mod update;
+#[cfg(windows)]
+mod watch;
 
 use log_bus::LogBus;
 use serde::Serialize;
@@ -132,95 +134,17 @@ fn run_patch(emit: &dyn Fn(String)) -> Result<(), String> {
 }
 
 /// Sign-in path. Resolve the patch location first (from the on-disk
-/// shell32, usually from cache, no Explorer needed), then patch each
-/// Explorer the moment its shell32 is mapped — often before the desktop is
-/// even painted. Keep watching for a while because Explorer may restart
-/// during sign-in.
+/// shell32, usually from cache, no Explorer needed), then patch each Explorer
+/// the moment its shell32 is mapped, for as long as the user is signed in.
 #[cfg(windows)]
-fn run_startup(emit: &dyn Fn(String)) -> Result<(), String> {
+fn run_startup(slot: &watch::WatcherSlot, emit: &dyn Fn(String)) -> Result<(), String> {
     emit("Checking this Windows build…".into());
     let cache_key = pe_guid::shell32_cache_key(emit)?;
     // allow_scan is false: at sign-in we never write a heuristic guess, so a
     // wrong address can never crash Explorer on every logon.
     let rva = cache::get_rva(&cache_key, emit, false)?;
     emit("Watermark painter located.".into());
-    run_startup_watch(emit, rva)
-}
-
-#[cfg(windows)]
-fn run_startup_watch(emit: &dyn Fn(String), rva: u32) -> Result<(), String> {
-    use std::time::{Duration, Instant};
-
-    let watch_for = Duration::from_secs(150);
-    let started = Instant::now();
-    let mut patched: Vec<u32> = Vec::new();
-    let mut last_err: Option<String> = None;
-    let mut any_ok = false;
-    let mut waiting_logged = false;
-    // Refresh the desktop right after a patch and once more a little later,
-    // in case it painted the watermark before the patch landed.
-    let mut refreshes_left = 0u8;
-    let mut refresh_at = started;
-
-    emit(format!("Watching the desktop shell for {} seconds…", watch_for.as_secs()));
-
-    while started.elapsed() < watch_for {
-        let pids = explorer::explorer_pids();
-        patched.retain(|p| pids.contains(p));
-
-        if pids.is_empty() {
-            if !waiting_logged {
-                emit("Desktop shell not running yet — waiting…".into());
-                waiting_logged = true;
-            }
-        } else {
-            waiting_logged = false;
-        }
-
-        let fresh: Vec<u32> = pids.iter().copied().filter(|p| !patched.contains(p)).collect();
-        for pid in fresh {
-            match unsafe { inject::inject_pid(rva, pid) } {
-                Ok(()) => {
-                    patched.push(pid);
-                    any_ok = true;
-                    last_err = None;
-                    refreshes_left = 2;
-                    refresh_at = Instant::now();
-                    emit(format!(
-                        "Fix applied to shell process {pid} ({:.1} s after launch).",
-                        started.elapsed().as_secs_f32()
-                    ));
-                }
-                Err(err) => {
-                    // shell32 not mapped yet is normal for a fresh Explorer; log once.
-                    if last_err.as_deref() != Some(err.as_str()) {
-                        emit(format!("Not ready yet, retrying: {err}"));
-                    }
-                    last_err = Some(err);
-                }
-            }
-        }
-
-        if refreshes_left > 0 && Instant::now() >= refresh_at && explorer::desktop_ready() {
-            unsafe { inject::refresh() };
-            refreshes_left -= 1;
-            refresh_at = Instant::now() + Duration::from_secs(3);
-        }
-
-        // Fast while waiting for the first patch, relaxed afterwards.
-        let tick = if any_ok { 1000 } else { 200 };
-        std::thread::sleep(Duration::from_millis(tick));
-    }
-
-    if any_ok {
-        emit("Startup re-apply finished.".into());
-        Ok(())
-    } else {
-        Err(last_err.unwrap_or_else(|| {
-            "Could not apply the fix after sign-in. The desktop shell may not have been ready."
-                .into()
-        }))
-    }
+    watch::run(slot, rva, emit)
 }
 
 #[derive(Clone, Serialize)]
@@ -277,6 +201,9 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
                 }
                 startup::record_installed_version(&update::manifest_version(&manifest));
             }
+            if startup::is_logon_run_enabled() {
+                watch::restart(&installed);
+            }
             Ok(me)
         })
         .await
@@ -315,6 +242,18 @@ pub fn try_run_startup_apply() -> Option<i32> {
         std::env::args().collect::<Vec<_>>()
     ));
 
+    let slot = match watch::claim() {
+        Ok(Some(slot)) => slot,
+        Ok(None) => {
+            startup::append_startup_log("Already watching in this session; nothing to do.");
+            return Some(0);
+        }
+        Err(err) => {
+            startup::append_startup_log(&format!("ERROR: {err}"));
+            return Some(1);
+        }
+    };
+
     // No fixed delay: run_startup patches as soon as Explorer can take it.
     startup::cleanup_leftovers();
     if let Ok(me) = std::env::current_exe() {
@@ -331,17 +270,16 @@ pub fn try_run_startup_apply() -> Option<i32> {
         startup::append_startup_log(&line);
     };
 
-    let result = run_startup(&emit);
-    update::background_update_installed_copy();
-    match &result {
+    match run_startup(&slot, &emit) {
         Ok(()) => {
-            emit("Done. The desktop watermark should be gone.".into());
             startup::append_startup_log("Auto-apply finished ok=true");
             Some(0)
         }
         Err(err) => {
             emit(format!("ERROR: {err}"));
             startup::append_startup_log(&format!("Auto-apply finished ok=false message={err}"));
+            // A fixed release may be the way out, so still look for one.
+            update::background_update_installed_copy();
             Some(1)
         }
     }
